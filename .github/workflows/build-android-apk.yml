@@ -38,9 +38,11 @@ jobs:
       - name: Generate missing native Android boilerplate (if needed)
         run: |
           if [ ! -f android/gradlew ]; then
-            npx @react-native-community/cli init TempRN --version 0.76.5 --skip-install --skip-git-init
-            cp -rn TempRN/android/* android/
-            rm -rf TempRN
+            mkdir -p /tmp/rn-template
+            (cd /tmp/rn-template && npx @react-native-community/cli init InverterMonitor --version 0.76.5 --skip-install --skip-git-init)
+            cp -rn /tmp/rn-template/InverterMonitor/android/* android/
+            cp -f /tmp/rn-template/InverterMonitor/android/build.gradle android/build.gradle
+            rm -rf /tmp/rn-template
             chmod +x android/gradlew
           fi
 
