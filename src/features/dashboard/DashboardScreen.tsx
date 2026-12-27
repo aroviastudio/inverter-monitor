@@ -18,8 +18,9 @@ function formatVal(val: number | null, unit: string): string {
   return val === null ? '--' : `${val} ${unit}`;
 }
 
-const DEFAULT_SERVICE_UUID = '0000ffe0-0000-1000-8000-00805f9b34fb';
-const DEFAULT_CHAR_UUID = '0000ffe1-0000-1000-8000-00805f9b34fb';
+const DEFAULT_SERVICE_UUID = '0000ff10-0000-1000-8000-00805f9b34fb';
+const DEFAULT_WRITE_CHAR_UUID = '0000ff11-0000-1000-8000-00805f9b34fb';
+const DEFAULT_NOTIFY_CHAR_UUID = '0000ff12-0000-1000-8000-00805f9b34fb';
 
 export function DashboardScreen() {
   const { inverters, lastOpenedInverterId, setLastOpened, addInverter, getActiveInverter } =
@@ -58,8 +59,8 @@ export function DashboardScreen() {
       id: device.id,
       name: device.name || device.localName || `Inverter ${device.id.slice(-4)}`,
       serviceUUID: DEFAULT_SERVICE_UUID,
-      writeCharUUID: DEFAULT_CHAR_UUID,
-      notifyCharUUID: DEFAULT_CHAR_UUID,
+      writeCharUUID: DEFAULT_WRITE_CHAR_UUID,
+      notifyCharUUID: DEFAULT_NOTIFY_CHAR_UUID,
     };
     addInverter(inv);
     setSwitcherVisible(false);
