@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Upper sun arc: warm golden amber to vibrant orange-coral -->
+    <linearGradient id="sunArc" x1="290" y1="450" x2="735" y2="495" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFB938"/>
+      <stop offset="48%" stop-color="#FF9436"/>
+      <stop offset="100%" stop-color="#F76B38"/>
+    </linearGradient>
+
+    <!-- Lower energy arc: sky blue to teal to emerald green -->
+    <linearGradient id="earthArc" x1="315" y1="595" x2="715" y2="545" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#359BFF"/>
+      <stop offset="45%" stop-color="#1EC2B5"/>
+      <stop offset="100%" stop-color="#27D575"/>
+    </linearGradient>
+
+    <!-- Center AC wave: sky blue to cyan-teal to emerald green -->
+    <linearGradient id="waveGrad" x1="238" y1="510" x2="782" y2="495" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2C96FF"/>
+      <stop offset="48%" stop-color="#1CB8BE"/>
+      <stop offset="100%" stop-color="#2DD96B"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Crisp pure white background -->
+  <rect width="1024" height="1024" fill="#FFFFFF"/>
+
+  <!-- Upper sun arc (breaks cleanly just behind the wave crest & right wave) -->
+  <path
+    d="M 320 452 A 202 202 0 0 1 710 538"
+    fill="none"
+    stroke="url(#sunArc)"
+    stroke-width="46"
+    stroke-linecap="round"
+  />
+
+  <!-- Lower energy arc (rounded cap below wave tail on left, curving into green wave right) -->
+  <path
+    d="M 332 586 A 202 202 0 0 0 704 548"
+    fill="none"
+    stroke="url(#earthArc)"
+    stroke-width="46"
+    stroke-linecap="round"
+  />
+
+  <!-- White subtle halo knockout behind the AC wave for crisp separation -->
+  <path
+    d="M 244 510 C 316 426, 424 428, 512 508 C 594 584, 686 584, 774 494"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-width="76"
+    stroke-linecap="round"
+  />
+
+  <!-- Smooth AC energy wave -->
+  <path
+    d="M 244 510 C 316 426, 424 428, 512 508 C 594 584, 686 584, 774 494"
+    fill="none"
+    stroke="url(#waveGrad)"
+    stroke-width="46"
+    stroke-linecap="round"
+  />
+</svg>

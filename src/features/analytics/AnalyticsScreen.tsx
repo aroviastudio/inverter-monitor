@@ -11,6 +11,7 @@ import {
 import { ErrorBoundary } from '../../components/ErrorBoundary';
 import { bleService } from '../../services/ble/BleManagerService';
 import { ChartGranularity, useTelemetryStore } from '../../store/useTelemetryStore';
+import { cardShadow, COLORS } from '../../theme/colors';
 
 const MONTH_NAMES = [
   'January',
@@ -42,7 +43,8 @@ function formatMonthKey(year: number, month1To12: number): string {
 }
 
 export function AnalyticsScreen({ visible }: { visible: boolean }) {
-  const { status, charts, liveHistory } = useTelemetryStore();
+  const { status, charts, liveHistory, dailyLedger, chartCache, getCachedChart } =
+    useTelemetryStore();
 
   const [granularity, setGranularity] = useState<ChartGranularity>('daily');
   const [selectedDate, setSelectedDate] = useState<Date>(() => startOfDay(new Date()));
@@ -60,7 +62,15 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
   }, [granularity, selectedDate, selectedYear, selectedMonth]);
 
   const activeSeries = charts[granularity];
-  const keyMatches = activeSeries.key === targetKey;
+  const liveKeyMatches = activeSeries.key === targetKey && activeSeries.points.length > 0;
+  const cachedSeries = useMemo(
+    () => chartCache[granularity]?.[targetKey] ?? getCachedChart(granularity, targetKey),
+    [chartCache, granularity, targetKey, getCachedChart],
+  );
+  const showingCached = !liveKeyMatches && Boolean(cachedSeries && cachedSeries.points.length > 0);
+  const resolvedSeries = liveKeyMatches
+    ? activeSeries
+    : cachedSeries ?? activeSeries;
 
   const canStepForward = useMemo(() => {
     if (granularity === 'daily') {
@@ -126,7 +136,7 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
     setSelectedYear((y) => y + delta);
   };
 
-  const displayPoints = keyMatches ? activeSeries.points : [];
+  const displayPoints = resolvedSeries.points;
 
   const stats = useMemo(() => {
     if (displayPoints.length === 0) {
@@ -167,6 +177,14 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
     return `Year ${selectedYear}`;
   }, [granularity, selectedDate, selectedMonth, selectedYear]);
 
+  const ledgerRows = useMemo(
+    () =>
+      Object.values(dailyLedger)
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, 31),
+    [dailyLedger],
+  );
+
   const livePeakW = useMemo(() => {
     let m = 100;
     for (const s of liveHistory) {
@@ -179,7 +197,10 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
   return (
     <SafeAreaView style={styles.root}>
       <View style={styles.header}>
-        <Text style={styles.title}>Energy Analytics</Text>
+        <View>
+          <Text style={styles.title}>Yield History</Text>
+          <Text style={styles.subtitle}>Saved locally for offline review</Text>
+        </View>
         <TouchableOpacity
           style={[styles.refreshBtn, activeSeries.loading && styles.btnDisabled]}
           disabled={activeSeries.loading}
@@ -191,9 +212,9 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll}>
-        <ErrorBoundary fallbackTitle="Analytics panel crashed">
+        <ErrorBoundary fallbackTitle="History panel error">
           {/* Granularity Selector */}
-          <View style={styles.segmented}>
+          <View style={[styles.segmented, cardShadow]}>
             {(['daily', 'monthly', 'annual'] as ChartGranularity[]).map((g) => {
               const active = granularity === g;
               return (
@@ -210,11 +231,16 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
           </View>
 
           {/* Period Stepper */}
-          <View style={styles.stepper}>
+          <View style={[styles.stepper, cardShadow]}>
             <TouchableOpacity style={styles.stepBtn} onPress={() => handleStepPeriod(-1)}>
               <Text style={styles.stepArrow}>‹</Text>
             </TouchableOpacity>
-            <Text style={styles.periodText}>{periodLabel}</Text>
+            <View style={styles.periodCenter}>
+              <Text style={styles.periodText}>{periodLabel}</Text>
+              {showingCached ? (
+                <Text style={styles.cachedBadge}>Cached · Offline</Text>
+              ) : null}
+            </View>
             <TouchableOpacity
               style={[styles.stepBtn, !canStepForward && styles.btnDisabled]}
               disabled={!canStepForward}
@@ -225,13 +251,13 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
 
           {/* Summary KPI Row */}
           <View style={styles.kpiRow}>
-            <KpiCard label="Total Yield" value={`${stats.total} kWh`} accent="#00E676" />
-            <KpiCard label="Peak Bucket" value={`${stats.peak} kWh`} accent="#FFC107" />
-            <KpiCard label="Active Avg" value={`${stats.avg} kWh`} accent="#00BCD4" />
+            <KpiCard label="Total Yield" value={`${stats.total} kWh`} accent={COLORS.green} />
+            <KpiCard label="Peak Bucket" value={`${stats.peak} kWh`} accent={COLORS.solar} />
+            <KpiCard label="Active Avg" value={`${stats.avg} kWh`} accent={COLORS.grid} />
           </View>
 
           {/* Historical Bar Chart Card */}
-          <View style={styles.chartCard}>
+          <View style={[styles.chartCard, cardShadow]}>
             <View style={styles.chartHeader}>
               <Text style={styles.chartTitle}>
                 {granularity === 'daily'
@@ -241,18 +267,20 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
                     : 'Monthly Solar Yield (kWh)'}
               </Text>
               {selectedPoint ? (
-                <Text style={styles.tooltipText}>
-                  {selectedPoint.label}: {selectedPoint.valueKwh} kWh
-                </Text>
+                <View style={styles.tooltipPill}>
+                  <Text style={styles.tooltipText}>
+                    {selectedPoint.label}: {selectedPoint.valueKwh} kWh
+                  </Text>
+                </View>
               ) : null}
             </View>
 
-            {activeSeries.loading ? (
+            {activeSeries.loading && displayPoints.length === 0 ? (
               <View style={styles.stateBox}>
-                <ActivityIndicator color="#00BCD4" />
-                <Text style={styles.stateText}>Reading registers from inverter...</Text>
+                <ActivityIndicator color={COLORS.grid} />
+                <Text style={styles.stateText}>Reading stored history from inverter...</Text>
               </View>
-            ) : activeSeries.error && keyMatches ? (
+            ) : activeSeries.error && activeSeries.key === targetKey && displayPoints.length === 0 ? (
               <View style={styles.stateBox}>
                 <Text style={styles.errText}>{activeSeries.error}</Text>
               </View>
@@ -261,7 +289,7 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
                 <Text style={styles.stateText}>
                   {status === 'live'
                     ? 'No data fetched yet. Tap Refresh to read from the inverter.'
-                    : 'Connect to your inverter on the Dashboard tab to fetch stored yield history.'}
+                    : 'No offline cache for this date yet. Connect on Overview to download and cache it.'}
                 </Text>
               </View>
             ) : (
@@ -269,7 +297,7 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
                 <View style={styles.barsWrap}>
                   {displayPoints.map((pt, idx) => {
                     const heightPct = Math.max(
-                      pt.valueKwh > 0 ? 4 : 1,
+                      pt.valueKwh > 0 ? 5 : 2,
                       Math.round((pt.valueKwh / maxBarValue) * 100),
                     );
                     const isSelected = selectedBarIndex === idx;
@@ -285,10 +313,10 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
                               {
                                 height: `${heightPct}%`,
                                 backgroundColor: isSelected
-                                  ? '#FFC107'
+                                  ? COLORS.solar
                                   : pt.valueKwh > 0
-                                    ? '#00BCD4'
-                                    : '#262626',
+                                    ? COLORS.grid
+                                    : COLORS.border,
                               },
                             ]}
                           />
@@ -296,7 +324,7 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
                         <Text
                           style={[
                             styles.barLabel,
-                            isSelected && { color: '#FFC107', fontWeight: '700' },
+                            isSelected && { color: COLORS.solar, fontWeight: '800' },
                           ]}>
                           {granularity === 'daily' ? pt.label.slice(0, 2) : pt.label}
                         </Text>
@@ -307,24 +335,71 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
               </ScrollView>
             )}
 
-            {keyMatches && activeSeries.fetchedAt ? (
+            {resolvedSeries.fetchedAt ? (
               <Text style={styles.footerNote}>
-                Fetched {new Date(activeSeries.fetchedAt).toLocaleTimeString()} · Tap any bar for
-                exact value
+                {showingCached ? 'Cached' : 'Fetched'}{' '}
+                {new Date(resolvedSeries.fetchedAt).toLocaleString()} · Tap any bar for exact value
               </Text>
             ) : null}
           </View>
 
-          {/* Session Live Trend */}
-          <Text style={styles.sectionTitle}>LIVE SESSION TREND</Text>
-          <View style={styles.chartCard}>
+          {/* Daily Units Ledger (Offline-first table) */}
+          <Text style={styles.sectionTitle}>DAILY UNITS LOG (OFFLINE)</Text>
+          <View style={[styles.ledgerCard, cardShadow]}>
+            <View style={styles.ledgerHeader}>
+              <Text style={[styles.ledgerHeadText, { flex: 1.4 }]}>DATE</Text>
+              <Text style={[styles.ledgerHeadText, { flex: 1, textAlign: 'right' }]}>YIELD</Text>
+              <Text style={[styles.ledgerHeadText, { flex: 1, textAlign: 'right' }]}>PEAK PV</Text>
+              <Text style={[styles.ledgerHeadText, { flex: 0.9, textAlign: 'right' }]}>SRC</Text>
+            </View>
+            {ledgerRows.length === 0 ? (
+              <View style={styles.emptyLedger}>
+                <Text style={styles.stateText}>
+                  Daily kWh totals are recorded automatically as you view live or monthly history.
+                </Text>
+              </View>
+            ) : (
+              ledgerRows.map((row) => (
+                <View key={row.date} style={styles.ledgerRow}>
+                  <Text style={[styles.ledgerDate, { flex: 1.4 }]}>{row.date}</Text>
+                  <Text style={[styles.ledgerVal, { flex: 1, textAlign: 'right', color: COLORS.green }]}>
+                    {row.yieldKwh.toFixed(2)} kWh
+                  </Text>
+                  <Text style={[styles.ledgerPeak, { flex: 1, textAlign: 'right' }]}>
+                    {row.peakSolarW > 0 ? `${row.peakSolarW} W` : '--'}
+                  </Text>
+                  <View style={{ flex: 0.9, alignItems: 'flex-end' }}>
+                    <Text
+                      style={[
+                        styles.srcBadge,
+                        row.source === 'inverter'
+                          ? { backgroundColor: COLORS.gridSoft, color: COLORS.grid }
+                          : row.source === 'cloud'
+                            ? { backgroundColor: COLORS.solarSoft, color: COLORS.solar }
+                            : { backgroundColor: COLORS.greenSoft, color: COLORS.green },
+                      ]}>
+                      {row.source === 'inverter'
+                        ? 'INV'
+                        : row.source === 'cloud'
+                          ? 'CLD'
+                          : 'LIVE'}
+                    </Text>
+                  </View>
+                </View>
+              ))
+            )}
+          </View>
+
+          {/* Live Session Trend */}
+          <Text style={styles.sectionTitle}>RECENT SESSION TREND</Text>
+          <View style={[styles.chartCard, cardShadow, { marginTop: 0 }]}>
             <View style={styles.legendRow}>
               <View style={styles.legendItem}>
-                <View style={[styles.legendDot, { backgroundColor: '#FFC107' }]} />
+                <View style={[styles.legendDot, { backgroundColor: COLORS.solar }]} />
                 <Text style={styles.legendText}>Solar W</Text>
               </View>
               <View style={styles.legendItem}>
-                <View style={[styles.legendDot, { backgroundColor: '#FF9800' }]} />
+                <View style={[styles.legendDot, { backgroundColor: COLORS.load }]} />
                 <Text style={styles.legendText}>Load W</Text>
               </View>
               <Text style={styles.legendMeta}>
@@ -335,22 +410,28 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
             {liveHistory.length === 0 ? (
               <View style={styles.stateBox}>
                 <Text style={styles.stateText}>
-                  Waiting for live power readings from BLE polling...
+                  Waiting for live power readings from Bluetooth polling...
                 </Text>
               </View>
             ) : (
               <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                 <View style={styles.sessionBarsWrap}>
                   {liveHistory.map((s, idx) => {
-                    const solarH = Math.max(2, Math.round((Math.max(0, s.solarPower) / livePeakW) * 100));
-                    const loadH = Math.max(2, Math.round((Math.max(0, s.loadPower) / livePeakW) * 100));
+                    const solarH = Math.max(
+                      3,
+                      Math.round((Math.max(0, s.solarPower) / livePeakW) * 100),
+                    );
+                    const loadH = Math.max(
+                      3,
+                      Math.round((Math.max(0, s.loadPower) / livePeakW) * 100),
+                    );
                     return (
                       <View key={`${s.timestamp}-${idx}`} style={styles.sessionPair}>
                         <View style={styles.sessionTrack}>
                           <View
                             style={[
                               styles.sessionBar,
-                              { height: `${solarH}%`, backgroundColor: '#FFC107' },
+                              { height: `${solarH}%`, backgroundColor: COLORS.solar },
                             ]}
                           />
                         </View>
@@ -358,7 +439,7 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
                           <View
                             style={[
                               styles.sessionBar,
-                              { height: `${loadH}%`, backgroundColor: '#FF9800' },
+                              { height: `${loadH}%`, backgroundColor: COLORS.load },
                             ]}
                           />
                         </View>
@@ -377,7 +458,7 @@ export function AnalyticsScreen({ visible }: { visible: boolean }) {
 
 function KpiCard({ label, value, accent }: { label: string; value: string; accent: string }) {
   return (
-    <View style={styles.kpiCard}>
+    <View style={[styles.kpiCard, cardShadow]}>
       <Text style={styles.kpiLabel}>{label}</Text>
       <Text style={[styles.kpiValue, { color: accent }]}>{value}</Text>
     </View>
@@ -385,33 +466,35 @@ function KpiCard({ label, value, accent }: { label: string; value: string; accen
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000000' },
+  root: { flex: 1, backgroundColor: COLORS.bg },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 14,
+    backgroundColor: COLORS.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E1E1E',
+    borderBottomColor: COLORS.border,
   },
-  title: { color: '#FFFFFF', fontSize: 18, fontWeight: '700' },
+  title: { color: COLORS.ink, fontSize: 19, fontWeight: '800' },
+  subtitle: { color: COLORS.inkMuted, fontSize: 12, marginTop: 1 },
   refreshBtn: {
     paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 8,
-    backgroundColor: '#00BCD4',
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: COLORS.grid,
   },
-  refreshBtnText: { color: '#000000', fontSize: 12, fontWeight: '700' },
+  refreshBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
   btnDisabled: { opacity: 0.4 },
-  scroll: { padding: 16, paddingBottom: 28 },
+  scroll: { padding: 14, paddingBottom: 28, gap: 12 },
   segmented: {
     flexDirection: 'row',
-    backgroundColor: '#111111',
-    borderRadius: 10,
+    backgroundColor: COLORS.surface,
+    borderRadius: 12,
     padding: 4,
     borderWidth: 1,
-    borderColor: '#222222',
+    borderColor: COLORS.border,
     gap: 4,
   },
   segmentBtn: {
@@ -420,57 +503,56 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
   },
-  segmentBtnActive: { backgroundColor: '#00BCD4' },
-  segmentText: { color: '#888888', fontSize: 12, fontWeight: '700', letterSpacing: 0.6 },
-  segmentTextActive: { color: '#000000' },
+  segmentBtnActive: { backgroundColor: COLORS.grid },
+  segmentText: { color: COLORS.inkMuted, fontSize: 12, fontWeight: '700', letterSpacing: 0.6 },
+  segmentTextActive: { color: '#FFFFFF' },
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 14,
-    backgroundColor: '#111111',
-    borderRadius: 10,
+    backgroundColor: COLORS.surface,
+    borderRadius: 12,
     paddingHorizontal: 8,
     paddingVertical: 6,
     borderWidth: 1,
-    borderColor: '#222222',
+    borderColor: COLORS.border,
   },
   stepBtn: {
     width: 36,
     height: 36,
-    borderRadius: 8,
-    backgroundColor: '#1A1A1A',
+    borderRadius: 9,
+    backgroundColor: COLORS.surfaceMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stepArrow: { color: '#00BCD4', fontSize: 22, fontWeight: '700' },
-  periodText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
-  kpiRow: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  stepArrow: { color: COLORS.grid, fontSize: 22, fontWeight: '700' },
+  periodCenter: { alignItems: 'center' },
+  periodText: { color: COLORS.ink, fontSize: 14.5, fontWeight: '700' },
+  cachedBadge: { color: COLORS.solar, fontSize: 10.5, fontWeight: '700', marginTop: 1 },
+  kpiRow: { flexDirection: 'row', gap: 8 },
   kpiCard: {
     flex: 1,
-    backgroundColor: '#111111',
-    borderRadius: 10,
+    backgroundColor: COLORS.surface,
+    borderRadius: 12,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#222222',
+    borderColor: COLORS.border,
   },
-  kpiLabel: { color: '#888888', fontSize: 11, marginBottom: 4 },
-  kpiValue: { fontSize: 15, fontWeight: '700' },
+  kpiLabel: { color: COLORS.inkMuted, fontSize: 11, fontWeight: '600', marginBottom: 4 },
+  kpiValue: { fontSize: 14.5, fontWeight: '800' },
   sectionTitle: {
-    color: '#666666',
-    fontSize: 12,
+    color: COLORS.inkMuted,
+    fontSize: 11,
     fontWeight: '700',
-    letterSpacing: 1.2,
-    marginTop: 18,
-    marginBottom: 8,
+    letterSpacing: 1.1,
+    marginTop: 6,
   },
   chartCard: {
-    marginTop: 14,
-    backgroundColor: '#111111',
-    borderRadius: 12,
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#222222',
+    borderColor: COLORS.border,
   },
   chartHeader: {
     flexDirection: 'row',
@@ -480,22 +562,30 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 6,
   },
-  chartTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-  tooltipText: { color: '#FFC107', fontSize: 12, fontWeight: '700' },
+  chartTitle: { color: COLORS.ink, fontSize: 14, fontWeight: '800' },
+  tooltipPill: {
+    backgroundColor: COLORS.solarSoft,
+    borderColor: COLORS.solarBorder,
+    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  tooltipText: { color: COLORS.solar, fontSize: 11.5, fontWeight: '800' },
   stateBox: {
-    height: 150,
+    height: 140,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 16,
     gap: 10,
   },
-  stateText: { color: '#888888', fontSize: 13, textAlign: 'center' },
-  errText: { color: '#FF5252', fontSize: 13, textAlign: 'center' },
+  stateText: { color: COLORS.inkMuted, fontSize: 12.5, textAlign: 'center', lineHeight: 18 },
+  errText: { color: COLORS.danger, fontSize: 13, textAlign: 'center' },
   barsWrap: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     height: 180,
-    gap: 6,
+    gap: 7,
     paddingRight: 8,
   },
   barCol: {
@@ -508,13 +598,54 @@ const styles = StyleSheet.create({
     width: 16,
     height: 150,
     justifyContent: 'flex-end',
-    backgroundColor: '#181818',
+    backgroundColor: COLORS.surfaceMuted,
     borderRadius: 4,
     overflow: 'hidden',
   },
   barFill: { width: '100%', borderRadius: 4 },
-  barLabel: { color: '#777777', fontSize: 9, marginTop: 6 },
-  footerNote: { color: '#666666', fontSize: 11, marginTop: 10 },
+  barLabel: { color: COLORS.inkMuted, fontSize: 9.5, marginTop: 6, fontWeight: '600' },
+  footerNote: { color: COLORS.inkMuted, fontSize: 11, marginTop: 10 },
+  ledgerCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    overflow: 'hidden',
+  },
+  ledgerHeader: {
+    flexDirection: 'row',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: COLORS.surfaceMuted,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  ledgerHeadText: {
+    color: COLORS.inkMuted,
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+  },
+  emptyLedger: { padding: 18, alignItems: 'center' },
+  ledgerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  ledgerDate: { color: COLORS.ink, fontSize: 12.5, fontWeight: '600', fontFamily: 'monospace' },
+  ledgerVal: { fontSize: 12.5, fontWeight: '800' },
+  ledgerPeak: { color: COLORS.inkSecondary, fontSize: 12, fontWeight: '600' },
+  srcBadge: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    overflow: 'hidden',
+  },
   legendRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -522,14 +653,14 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     flexWrap: 'wrap',
   },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
-  legendText: { color: '#CCCCCC', fontSize: 12 },
-  legendMeta: { color: '#777777', fontSize: 11, marginLeft: 'auto' },
+  legendText: { color: COLORS.inkSecondary, fontSize: 12, fontWeight: '600' },
+  legendMeta: { color: COLORS.inkMuted, fontSize: 11, marginLeft: 'auto' },
   sessionBarsWrap: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    height: 130,
+    height: 126,
     gap: 6,
     paddingRight: 8,
   },
@@ -538,7 +669,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: '100%',
     justifyContent: 'flex-end',
-    backgroundColor: '#181818',
+    backgroundColor: COLORS.surfaceMuted,
     borderRadius: 2,
     overflow: 'hidden',
   },

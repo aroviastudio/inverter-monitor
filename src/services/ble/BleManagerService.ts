@@ -10,6 +10,7 @@ import {
 } from '../../store/useTelemetryStore';
 import { appendCRC16, bytesToHex, verifyCRC16 } from './crc16';
 import { requestBlePermissions } from './permissions';
+import { formatRxBytes } from './WifiProvisionService';
 
 type PollBlock = {
   name: string;
@@ -181,6 +182,10 @@ class BleManagerService {
   private reconnectAttempt = 0;
   private manualDisconnect = false;
 
+  private provisionActive = false;
+  private provisionListener: ((ascii: string, hex: string) => void) | null = null;
+  private provisionResumeTimer: ReturnType<typeof setTimeout> | null = null;
+
   private getManager(): BleManager {
     if (!this.manager) {
       this.manager = new BleManager();
@@ -311,6 +316,10 @@ class BleManagerService {
     if (!allowed) {
       useTelemetryStore.getState().setStatus('offline');
       return;
+    }
+
+    if (useTelemetryStore.getState().activeInverterKey !== inverter.id) {
+      useTelemetryStore.getState().hydrateForInverter(inverter.id);
     }
 
     this.activeInverter = inverter;
@@ -575,6 +584,13 @@ class BleManagerService {
   private handleIncomingBase64(base64: string): void {
     try {
       const chunk = Buffer.from(base64, 'base64');
+
+      if (this.provisionActive && this.provisionListener) {
+        const { ascii, hex } = formatRxBytes(new Uint8Array(chunk));
+        this.provisionListener(ascii, hex);
+        return;
+      }
+
       for (let i = 0; i < chunk.length; i++) {
         this.rxBuffer.push(chunk[i]);
       }
@@ -851,7 +867,75 @@ class BleManagerService {
     }
   }
 
+  isConnected(): boolean {
+    return this.device !== null && this.activeInverter !== null;
+  }
+
+  async sendProvisionCommand(
+    bytes: Uint8Array,
+    onRx: (ascii: string, hex: string) => void,
+    holdMs = 9000,
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!this.device || !this.activeInverter) {
+      return { ok: false, error: 'Not connected to an inverter over Bluetooth.' };
+    }
+
+    this.stopPolling();
+    this.rxBuffer = [];
+    this.provisionActive = true;
+    this.provisionListener = onRx;
+    if (this.provisionResumeTimer) {
+      clearTimeout(this.provisionResumeTimer);
+      this.provisionResumeTimer = null;
+    }
+
+    try {
+      const base64Payload = Buffer.from(bytes).toString('base64');
+      if (this.writeWithResponse) {
+        await this.device.writeCharacteristicWithResponseForService(
+          this.activeInverter.serviceUUID,
+          this.activeInverter.writeCharUUID,
+          base64Payload,
+        );
+      } else {
+        await this.device.writeCharacteristicWithoutResponseForService(
+          this.activeInverter.serviceUUID,
+          this.activeInverter.writeCharUUID,
+          base64Payload,
+        );
+      }
+
+      this.provisionResumeTimer = setTimeout(() => {
+        this.resumePollingFromProvisioning();
+      }, holdMs);
+
+      return { ok: true };
+    } catch (e: any) {
+      this.resumePollingFromProvisioning();
+      return { ok: false, error: e?.message ?? 'BLE write failed.' };
+    }
+  }
+
+  resumePollingFromProvisioning(): void {
+    if (this.provisionResumeTimer) {
+      clearTimeout(this.provisionResumeTimer);
+      this.provisionResumeTimer = null;
+    }
+    this.provisionActive = false;
+    this.provisionListener = null;
+    this.rxBuffer = [];
+    if (this.device && !this.manualDisconnect) {
+      this.startPolling();
+    }
+  }
+
   private cleanupSubscriptions(): void {
+    if (this.provisionResumeTimer) {
+      clearTimeout(this.provisionResumeTimer);
+      this.provisionResumeTimer = null;
+    }
+    this.provisionActive = false;
+    this.provisionListener = null;
     this.stopPolling();
     this.rxBuffer = [];
     this.oneShotQueue = [];

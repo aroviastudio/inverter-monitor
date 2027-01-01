@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -42,21 +45,23 @@ jobs:
             (cd /tmp/rn-template && npx @react-native-community/cli init InverterMonitor --version 0.76.5 --skip-install --skip-git-init)
             cp -rn /tmp/rn-template/InverterMonitor/android/* android/
             cp -f /tmp/rn-template/InverterMonitor/android/build.gradle android/build.gradle
+            rm -rf android/app/src/main/res/mipmap-anydpi-v26
             rm -rf /tmp/rn-template
             chmod +x android/gradlew
           fi
 
-      - name: Build standalone JS bundle
+      - name: Verify standalone JS bundle
         run: |
-          mkdir -p android/app/src/main/assets
+          rm -rf /tmp/rn-bundle-check && mkdir -p /tmp/rn-bundle-check/res
           npx react-native bundle \
             --platform android \
             --dev false \
             --entry-file index.js \
-            --bundle-output android/app/src/main/assets/index.android.bundle \
-            --assets-dest android/app/src/main/res
-          test -s android/app/src/main/assets/index.android.bundle
-          ls -lh android/app/src/main/assets/index.android.bundle
+            --bundle-output /tmp/rn-bundle-check/index.android.bundle \
+            --assets-dest /tmp/rn-bundle-check/res
+          test -s /tmp/rn-bundle-check/index.android.bundle
+          ls -lh /tmp/rn-bundle-check/index.android.bundle
+          rm -rf /tmp/rn-bundle-check
 
       - name: Build Standalone APK (Release, debug-signed)
         working-directory: android
@@ -70,3 +75,19 @@ jobs:
           name: inverter-monitor-standalone-apk
           path: android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
+
+      - name: Publish GitHub Release (direct APK download)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk /tmp/inverter-monitor.apk
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest /tmp/inverter-monitor.apk --clobber
+            gh release edit latest --notes "Latest standalone APK built from ${GITHUB_SHA::7}."
+          else
+            gh release create latest /tmp/inverter-monitor.apk \
+              --title "Latest Standalone APK" \
+              --notes "Latest standalone APK built from ${GITHUB_SHA::7}." \
+              --latest
+          fi
